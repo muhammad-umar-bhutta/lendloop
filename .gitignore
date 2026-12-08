@@ -44,3 +44,6 @@ next-env.d.ts
 
 # Clerk keyless dev keys (temporary, machine-local)
 /.clerk/
+
+# Convex local deployment state
+/.convex/
