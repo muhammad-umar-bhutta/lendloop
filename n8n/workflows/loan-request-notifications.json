@@ -1,0 +1,287 @@
+{
+  "id": "llLoanNotify0001",
+  "name": "LendLoop - Loan request notifications",
+  "active": false,
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "name": "Loan event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "4b7c3a2e-1f0d-4c55-9a51-1e2d3c4b5a60"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// --- LendLoop HMAC helpers -------------------------------------------------\n// Shared by every Code node that signs or verifies. n8n/build.mjs inlines this\n// file into those nodes so the logic exists once in the repo. Wire format is\n// identical to convex/lib/hmac.ts:\n//   X-LendLoop-Timestamp: unix seconds\n//   X-LendLoop-Signature: v1=hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))\nconst crypto = require('crypto');\nconst LENDLOOP_TOLERANCE_SECONDS = 300;\n\nfunction lendloopDigest(secret, timestamp, rawBody) {\n  return 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + rawBody).digest('hex');\n}\n\nfunction lendloopSign(secret, rawBody, nowMs) {\n  if (!secret) throw new Error('HMAC secret is not configured in the n8n environment');\n  const timestamp = String(Math.floor((nowMs || Date.now()) / 1000));\n  return { timestamp, signature: lendloopDigest(secret, timestamp, rawBody) };\n}\n\nfunction lendloopVerify(secret, rawBody, timestamp, signature, nowMs) {\n  if (!secret || !timestamp || !signature) return false;\n  if (!/^\\d{1,12}$/.test(String(timestamp))) return false;\n  const age = Math.abs((nowMs || Date.now()) / 1000 - Number(timestamp));\n  if (age > LENDLOOP_TOLERANCE_SECONDS) return false;\n  const expected = Buffer.from(lendloopDigest(secret, String(timestamp), rawBody));\n  const given = Buffer.from(String(signature));\n  return expected.length === given.length && crypto.timingSafeEqual(expected, given);\n}\n\n/** Logs addresses as \"o***@example.com\" so execution logs hold no full emails. */\nfunction lendloopMaskEmail(email) {\n  if (!email) return '(none)';\n  const [user, domain] = String(email).split('@');\n  return user.slice(0, 1) + '***@' + domain;\n}\n// ---------------------------------------------------------------------------\n\n// Verify the HMAC signature Convex put on the webhook call, then keep only\n// the fields the notification needs. Unsigned or stale requests stop here.\nconst item = $input.first();\nconst headers = item.json.headers || {};\n\n// The signature covers the exact bytes Convex sent, so read the raw body.\nlet rawBody;\nconst raw = item.binary && item.binary.data;\nif (raw && raw.id) {\n  rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n} else if (raw && raw.data) {\n  rawBody = Buffer.from(raw.data, 'base64').toString('utf8');\n} else {\n  // Fallback when Raw Body is off: Convex sends compact JSON.stringify output,\n  // which re-serialising the parsed body reproduces byte for byte.\n  rawBody = JSON.stringify(item.json.body);\n}\n\nconst valid = lendloopVerify(\n  $env.HMAC_SECRET_CONVEX_TO_N8N,\n  rawBody,\n  headers['x-lendloop-timestamp'],\n  headers['x-lendloop-signature'],\n);\nif (!valid) {\n  return [{ json: { valid: false } }];\n}\n\nconst event = JSON.parse(rawBody);\nreturn [\n  {\n    json: {\n      valid: true,\n      idempotencyKey: event.idempotencyKey,\n      event: event.event,\n      loan: event.loan,\n      recipient: event.recipient,\n    },\n  },\n];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0a8e1f2-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000104",
+      "name": "Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000105",
+      "name": "Respond 401 Invalid signature",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        120
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"invalid signature\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000106",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// --- LendLoop HMAC helpers -------------------------------------------------\n// Shared by every Code node that signs or verifies. n8n/build.mjs inlines this\n// file into those nodes so the logic exists once in the repo. Wire format is\n// identical to convex/lib/hmac.ts:\n//   X-LendLoop-Timestamp: unix seconds\n//   X-LendLoop-Signature: v1=hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))\nconst crypto = require('crypto');\nconst LENDLOOP_TOLERANCE_SECONDS = 300;\n\nfunction lendloopDigest(secret, timestamp, rawBody) {\n  return 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + rawBody).digest('hex');\n}\n\nfunction lendloopSign(secret, rawBody, nowMs) {\n  if (!secret) throw new Error('HMAC secret is not configured in the n8n environment');\n  const timestamp = String(Math.floor((nowMs || Date.now()) / 1000));\n  return { timestamp, signature: lendloopDigest(secret, timestamp, rawBody) };\n}\n\nfunction lendloopVerify(secret, rawBody, timestamp, signature, nowMs) {\n  if (!secret || !timestamp || !signature) return false;\n  if (!/^\\d{1,12}$/.test(String(timestamp))) return false;\n  const age = Math.abs((nowMs || Date.now()) / 1000 - Number(timestamp));\n  if (age > LENDLOOP_TOLERANCE_SECONDS) return false;\n  const expected = Buffer.from(lendloopDigest(secret, String(timestamp), rawBody));\n  const given = Buffer.from(String(signature));\n  return expected.length === given.length && crypto.timingSafeEqual(expected, given);\n}\n\n/** Logs addresses as \"o***@example.com\" so execution logs hold no full emails. */\nfunction lendloopMaskEmail(email) {\n  if (!email) return '(none)';\n  const [user, domain] = String(email).split('@');\n  return user.slice(0, 1) + '***@' + domain;\n}\n// ---------------------------------------------------------------------------\n\n// Mock notification: logs the message instead of sending a real email.\n// Swap this node for an Email/Slack/Twilio node in production; the input and\n// output shape stay the same.\nconst SUBJECTS = {\n  pending: (e) => `New request to borrow your ${e.loan.toolName}`,\n  approved: (e) => `Your request for the ${e.loan.toolName} was approved`,\n  declined: (e) => `Your request for the ${e.loan.toolName} was declined`,\n  cancelled: (e) => `A request for your ${e.loan.toolName} was cancelled`,\n  returned: (e) => `Thanks for returning the ${e.loan.toolName}`,\n};\n\nconst e = $input.first().json;\nif (!e.recipient || !e.recipient.email) {\n  throw new Error('Recipient has no email address');\n}\nconst subject = (SUBJECTS[e.loan.status] || (() => 'LendLoop update'))(e);\nconst text = `Hi ${e.recipient.name}, ${subject.toLowerCase()} (${e.loan.startDate} to ${e.loan.endDate}).`;\n\nconsole.log(`[mock-email] to=${lendloopMaskEmail(e.recipient.email)} subject=\"${subject}\"`);\n\nreturn [\n  {\n    json: {\n      idempotencyKey: e.idempotencyKey,\n      loanId: e.loan.id,\n      kind: 'request_notification',\n      outcome: 'sent',\n      channel: 'mock-email',\n      detail: subject,\n      preview: text,\n    },\n  },\n];\n"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000107",
+      "name": "Mark notification failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// Runs on the notification node's error output so a failed send is still\n// written back to Convex (and shown on the loan) instead of vanishing.\nconst e = $('Verify signature').first().json;\nreturn [\n  {\n    json: {\n      idempotencyKey: e.idempotencyKey,\n      loanId: e.loan.id,\n      kind: 'request_notification',\n      outcome: 'failed',\n      channel: 'mock-email',\n      detail: String(($input.first().json.error && $input.first().json.error.message) || 'send failed').slice(0, 200),\n    },\n  },\n];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000108",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// --- LendLoop HMAC helpers -------------------------------------------------\n// Shared by every Code node that signs or verifies. n8n/build.mjs inlines this\n// file into those nodes so the logic exists once in the repo. Wire format is\n// identical to convex/lib/hmac.ts:\n//   X-LendLoop-Timestamp: unix seconds\n//   X-LendLoop-Signature: v1=hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))\nconst crypto = require('crypto');\nconst LENDLOOP_TOLERANCE_SECONDS = 300;\n\nfunction lendloopDigest(secret, timestamp, rawBody) {\n  return 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + rawBody).digest('hex');\n}\n\nfunction lendloopSign(secret, rawBody, nowMs) {\n  if (!secret) throw new Error('HMAC secret is not configured in the n8n environment');\n  const timestamp = String(Math.floor((nowMs || Date.now()) / 1000));\n  return { timestamp, signature: lendloopDigest(secret, timestamp, rawBody) };\n}\n\nfunction lendloopVerify(secret, rawBody, timestamp, signature, nowMs) {\n  if (!secret || !timestamp || !signature) return false;\n  if (!/^\\d{1,12}$/.test(String(timestamp))) return false;\n  const age = Math.abs((nowMs || Date.now()) / 1000 - Number(timestamp));\n  if (age > LENDLOOP_TOLERANCE_SECONDS) return false;\n  const expected = Buffer.from(lendloopDigest(secret, String(timestamp), rawBody));\n  const given = Buffer.from(String(signature));\n  return expected.length === given.length && crypto.timingSafeEqual(expected, given);\n}\n\n/** Logs addresses as \"o***@example.com\" so execution logs hold no full emails. */\nfunction lendloopMaskEmail(email) {\n  if (!email) return '(none)';\n  const [user, domain] = String(email).split('@');\n  return user.slice(0, 1) + '***@' + domain;\n}\n// ---------------------------------------------------------------------------\n\n// Sign each write-back for Convex. The idempotency key travels in the body\n// (covered by the signature) and as a header, so a retried request records\n// the event once.\nconst secret = $env.HMAC_SECRET_N8N_TO_CONVEX;\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const body = JSON.stringify({\n    idempotencyKey: r.idempotencyKey,\n    loanId: r.loanId,\n    kind: r.kind,\n    outcome: r.outcome,\n    channel: r.channel,\n    detail: r.detail,\n  });\n  const { timestamp, signature } = lendloopSign(secret, body);\n  return { json: { body, timestamp, signature, idempotencyKey: r.idempotencyKey } };\n});\n"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000109",
+      "name": "Record result in Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/automation/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Loan event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Invalid signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark notification failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark notification failed": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Record result in Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "llErrorHandler01",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}
