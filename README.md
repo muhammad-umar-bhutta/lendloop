@@ -118,7 +118,7 @@ the admin view show.
    in Convex. If sending fails, the node's error output still records a
    `failed` outcome, so the failure shows on the loan.
 2. **Daily overdue reminders** (`daily-overdue-reminders.json`): Schedule
-   (09:00 UTC) → Sign query → Fetch overdue loans → one item per loan → Send
+   (09:00 UTC, plus a manual "Run now" trigger) → Sign query → Fetch overdue loans → one item per loan → Send
    reminders (mock; one bad address fails only that reminder) → Sign
    write-back → Record reminders in Convex.
 3. **Error handler** (`error-handler.json`): the `errorWorkflow` of both
@@ -231,10 +231,25 @@ docker compose logs -f n8n
 n8n listens on `127.0.0.1:5678` only. Open it in a browser to inspect
 executions (n8n asks you to create a local owner login the first time).
 
-To try the reminder workflow without waiting for 09:00, open "LendLoop -
-Daily overdue reminders" in n8n and click **Execute workflow**. Run it
-twice: the second run sends nothing, because the first run's write-back is
-stored under that day's idempotency key.
+Try the automations without signing in:
+
+```bash
+# Request notification: a seeded neighbour requests a tool (same code path as the UI).
+npx convex run seed:demoRequest
+docker compose logs n8n | grep mock-email
+
+# Overdue reminders on demand (run it twice: the second run sends nothing,
+# because the first run's write-back is stored under today's idempotency key).
+docker compose exec -T -e N8N_RUNNERS_BROKER_PORT=5690 -e N8N_PORT=5691 \
+  n8n n8n execute --id=llOverdueDaily01
+
+# Results as Convex sees them
+npx convex data automationEvents
+npx convex data webhookDeliveries
+```
+
+The port overrides stop the one-off CLI run clashing with the running
+instance. In the n8n UI the same thing is **Execute workflow**.
 
 ---
 

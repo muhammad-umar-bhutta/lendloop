@@ -94,3 +94,30 @@ export const demo = internalMutation({
     return "Seeded 3 users, 4 tools, 1 overdue loan and 1 pending request.";
   },
 });
+
+/**
+ * Demo helper: a seeded neighbour requests a seeded tool through the same
+ * event path as the UI, so the n8n notification workflow can be shown
+ * without signing in. `npx convex run seed:demoRequest`
+ */
+export const demoRequest = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const sam = await demoUser(ctx, "Sam Rivera");
+    const tool = (await ctx.db.query("tools").collect()).find(
+      (t) => t.ownerId !== sam && !t.removedAt,
+    );
+    if (!tool) return "Run seed:demo first.";
+    const now = Date.now();
+    const loanId = await ctx.db.insert("loans", {
+      toolId: tool._id,
+      ownerId: tool.ownerId,
+      borrowerId: sam,
+      startDate: toIsoDate(now + 2 * DAY),
+      endDate: toIsoDate(now + 4 * DAY),
+      status: "pending",
+    });
+    await emitLoanEvent(ctx, loanId, "loan.requested");
+    return `Sam requested the ${tool.name} (loan ${loanId}).`;
+  },
+});
