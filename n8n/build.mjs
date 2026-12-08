@@ -173,6 +173,8 @@ function overdueReminders() {
   const schedule = node("Every day at 09:00", "n8n-nodes-base.scheduleTrigger", 1.2, [0, 0], {
     rule: { interval: [{ field: "cronExpression", expression: "0 9 * * *" }] },
   });
+  // Lets you run the job on demand (UI "Execute workflow" or `n8n execute`).
+  const manual = node("Run now (manual)", "n8n-nodes-base.manualTrigger", 1, [0, 200], {});
   const signQuery = code("Sign overdue query", [220, 0], "sign-overdue-query.js");
   const fetchOverdue = signedPost("Fetch overdue loans", [440, 0], "/automation/overdue-loans");
   const split = node("One item per loan", "n8n-nodes-base.splitOut", 1, [660, 0], {
@@ -189,9 +191,10 @@ function overdueReminders() {
     id: "llOverdueDaily01",
     name: "LendLoop - Daily overdue reminders",
     active: false,
-    nodes: [schedule, signQuery, fetchOverdue, split, remind, sign, writeBack],
+    nodes: [schedule, manual, signQuery, fetchOverdue, split, remind, sign, writeBack],
     connections: connect(
       [schedule, signQuery],
+      [manual, signQuery],
       [signQuery, fetchOverdue],
       [fetchOverdue, split],
       [split, remind],

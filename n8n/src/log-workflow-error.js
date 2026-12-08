@@ -9,5 +9,5 @@ const summary = {
   executionUrl: e.execution && e.execution.url,
   at: new Date().toISOString(),
 };
-console.error('[lendloop-automation-failure]', JSON.stringify(summary));
+console.log('[lendloop-automation-failure]', JSON.stringify(summary));
 return [{ json: summary }];

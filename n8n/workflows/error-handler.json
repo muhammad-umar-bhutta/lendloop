@@ -24,7 +24,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Error workflow: every LendLoop workflow points here, so a failure after\n// all retries is logged in one place with a link to the failed execution.\n// Swap the log line for a Slack/PagerDuty/email node in production.\nconst e = $input.first().json;\nconst summary = {\n  workflow: e.workflow && e.workflow.name,\n  failedNode: e.execution && e.execution.lastNodeExecuted,\n  message: e.execution && e.execution.error && e.execution.error.message,\n  executionUrl: e.execution && e.execution.url,\n  at: new Date().toISOString(),\n};\nconsole.error('[lendloop-automation-failure]', JSON.stringify(summary));\nreturn [{ json: summary }];\n"
+        "jsCode": "// Error workflow: every LendLoop workflow points here, so a failure after\n// all retries is logged in one place with a link to the failed execution.\n// Swap the log line for a Slack/PagerDuty/email node in production.\nconst e = $input.first().json;\nconst summary = {\n  workflow: e.workflow && e.workflow.name,\n  failedNode: e.execution && e.execution.lastNodeExecuted,\n  message: e.execution && e.execution.error && e.execution.error.message,\n  executionUrl: e.execution && e.execution.url,\n  at: new Date().toISOString(),\n};\nconsole.log('[lendloop-automation-failure]', JSON.stringify(summary));\nreturn [{ json: summary }];\n"
       }
     }
   ],
