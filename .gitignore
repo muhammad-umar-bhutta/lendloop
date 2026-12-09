@@ -47,3 +47,6 @@ next-env.d.ts
 
 # Convex local deployment state
 /.convex/
+
+# Private notes
+HANDOFF.md
